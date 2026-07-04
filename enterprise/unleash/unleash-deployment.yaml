@@ -1,0 +1,66 @@
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: unleash
+  namespace: safetrack
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: unleash
+  template:
+    metadata:
+      labels:
+        app: unleash
+    spec:
+      containers:
+        - name: unleash
+          image: unleashorg/unleash-server:latest
+          ports:
+            - containerPort: 4242
+              name: http
+          env:
+            - name: DATABASE_URL
+              value: postgres://unleash:unleash@postgres:5432/unleash
+            - name: DATABASE_SSL
+              value: "false"
+            - name: LOG_LEVEL
+              value: info
+            - name: INIT_ADMIN_API_TOKENS
+              value: "*:*.safetrack-admin-token"
+            - name: UNLEASH_URL
+              value: http://unleash:4242
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 4242
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 4242
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "250m"
+            limits:
+              memory: "1Gi"
+              cpu: "500m"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: unleash
+  namespace: safetrack
+spec:
+  selector:
+    app: unleash
+  ports:
+    - port: 4242
+      targetPort: 4242
+      name: http
+  type: ClusterIP

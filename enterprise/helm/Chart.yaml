@@ -1,0 +1,32 @@
+apiVersion: v2
+name: safetrack
+description: SafeTrack Enterprise - Security Intelligence Incident Management Platform
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+
+dependencies:
+  - name: postgresql
+    version: "~15.0"
+    repository: https://charts.bitnami.com/bitnami
+    condition: postgresql.enabled
+  - name: redis
+    version: "~19.0"
+    repository: https://charts.bitnami.com/bitnami
+    condition: redis.enabled
+  - name: rabbitmq
+    version: "~14.0"
+    repository: https://charts.bitnami.com/bitnami
+    condition: rabbitmq.enabled
+  - name: elasticsearch
+    version: "~8.0"
+    repository: https://helm.elastic.co
+    condition: elasticsearch.enabled
+  - name: opa
+    version: "~1.0"
+    repository: https://openpolicyagent.github.io/helm-charts
+    condition: opa.enabled
+  - name: temporal
+    version: "~0.1"
+    repository: https://helm.temporal.io
+    condition: temporal.enabled

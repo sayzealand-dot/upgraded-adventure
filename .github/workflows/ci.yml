@@ -1,0 +1,319 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main, develop, canary]
+  pull_request:
+    branches: [main]
+
+env:
+  NODE_VERSION: 22
+  PNPM_VERSION: 9
+  REGISTRY: ghcr.io
+  IMAGE_TAG: ${{ github.sha }}
+
+jobs:
+  # Security Scanning
+  security-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Trivy vulnerability scanner
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+          severity: 'CRITICAL,HIGH'
+      - name: Upload Trivy results to GitHub Security
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: 'trivy-results.sarif'
+
+  secret-scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        with:
+          config-path: .gitleaks.toml
+
+  container-scan:
+    runs-on: ubuntu-latest
+    needs: [build]
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and scan containers
+        run: |
+          docker build -t safetrack-api:test -f docker/Dockerfile.api .
+          trivy image --severity CRITICAL,HIGH --exit-code 1 safetrack-api:test
+
+  # Lint and Typecheck
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run lint
+        env:
+          NODE_ENV: production
+
+  typecheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
+        env:
+          NODE_ENV: production
+
+  # Policy Validation
+  policy-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate OPA policies
+        uses: advanced-security/opa-policy-validation@v1
+        with:
+          policy-path: enterprise/opa
+
+  # Infrastructure Validation
+  infra-validation:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Kubernetes manifests
+        uses: stefanprodan/kube-score-action@v1
+        with:
+          kustomize: k8s/base,k8s/infra
+      - name: Validate Helm charts
+        run: |
+          helm lint enterprise/helm/safetrack
+
+  # Build
+  build:
+    runs-on: ubuntu-latest
+    needs: [lint, typecheck, security-scan, secret-scan, policy-validation, infra-validation]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build
+        env:
+          NODE_ENV: production
+
+  # Tests
+  test-api:
+    runs-on: ubuntu-latest
+    needs: [build]
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_DB: safetrack_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: npx prisma generate
+        working-directory: apps/api
+      - run: npx prisma migrate deploy
+        working-directory: apps/api
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/safetrack_test
+      - run: pnpm --filter @safetrack/api test
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/safetrack_test
+          JWT_SECRET: test-secret
+          NODE_ENV: test
+
+  test-web:
+    runs-on: ubuntu-latest
+    needs: [build]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: ${{ env.PNPM_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @safetrack/web test
+        env:
+          NODE_ENV: test
+
+  test-ai-service:
+    runs-on: ubuntu-latest
+    needs: [build]
+    defaults:
+      run:
+        working-directory: apps/ai-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: pip install -r requirements-dev.txt
+      - run: make lint
+      - run: make typecheck
+      - run: make test
+      - run: make security
+
+  # Docker Build and Push
+  docker:
+    runs-on: ubuntu-latest
+    needs: [test-api, test-web, test-ai-service, container-scan]
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Log in to Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push API
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile.api
+          push: true
+          tags: ${{ env.REGISTRY }}/safetrack/api:${{ env.IMAGE_TAG }},${{ env.REGISTRY }}/safetrack/api:latest
+      - name: Build and push Web
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile.web
+          push: true
+          tags: ${{ env.REGISTRY }}/safetrack/web:${{ env.IMAGE_TAG }},${{ env.REGISTRY }}/safetrack/web:latest
+      - name: Build and push Gateway
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile.gateway
+          push: true
+          tags: ${{ env.REGISTRY }}/safetrack/gateway:${{ env.IMAGE_TAG }},${{ env.REGISTRY }}/safetrack/gateway:latest
+      - name: Build and push AI Service
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/Dockerfile.ai-service
+          push: true
+          tags: ${{ env.REGISTRY }}/safetrack/ai-service:${{ env.IMAGE_TAG }},${{ env.REGISTRY }}/safetrack/ai-service:latest
+
+  # Helm Deployment
+  deploy-staging:
+    runs-on: ubuntu-latest
+    needs: [docker]
+    if: github.ref == 'refs/heads/develop'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy to staging with Helm
+        run: |
+          helm upgrade --install safetrack enterprise/helm/safetrack \
+            --namespace safetrack-staging \
+            --create-namespace \
+            --set image.tag=${{ env.IMAGE_TAG }} \
+            --set environment=staging
+
+  # Canary Deployment
+  deploy-canary:
+    runs-on: ubuntu-latest
+    needs: [docker]
+    if: github.ref == 'refs/heads/canary'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy canary with Istio
+        run: |
+          kubectl apply -f enterprise/istio/canary-deployment.yaml
+          kubectl set image deployment/safetrack-api-v2 api=${{ env.REGISTRY }}/safetrack/api:${{ env.IMAGE_TAG }}
+
+  # Production Deployment
+  deploy-production:
+    runs-on: ubuntu-latest
+    needs: [docker]
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Deploy to production with Helm
+        run: |
+          helm upgrade --install safetrack enterprise/helm/safetrack \
+            --namespace safetrack \
+            --create-namespace \
+            --set image.tag=${{ env.IMAGE_TAG }} \
+            --set environment=production \
+            --set replicaCount=3 \
+            --wait --timeout 10m
+      - name: Verify deployment
+        run: |
+          kubectl rollout status deployment/safetrack-api -n safetrack --timeout=5m
+          kubectl rollout status deployment/safetrack-web -n safetrack --timeout=5m
+          kubectl rollout status deployment/safetrack-gateway -n safetrack --timeout=5m
+          kubectl rollout status deployment/safetrack-ai-service -n safetrack --timeout=5m
+      - name: Health check
+        run: |
+          curl -f https://safetrack.enterprise.local/api/v1/health
+
+  # Rollback Automation
+  rollback:
+    runs-on: ubuntu-latest
+    if: failure() && github.ref == 'refs/heads/main'
+    needs: [deploy-production]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rollback Helm release
+        run: |
+          helm rollback safetrack -n safetrack --wait --timeout 5m
+      - name: Notify rollback
+        uses: slackapi/slack-github-action@v2
+        with:
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
+          payload: |
+            {
+              "channel": "#safetrack-alerts",
+              "text": "Production rollback triggered for safetrack enterprise"
+            }

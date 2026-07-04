@@ -1,0 +1,60 @@
+# Web Framework
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+pydantic>=2.9.0
+pydantic-settings>=2.5.0
+python-multipart>=0.0.12
+
+# Database
+sqlalchemy[asyncio]>=2.0.36
+asyncpg>=0.30.0
+alembic>=1.14.0
+
+# Cache & Queue
+redis[hiredis]>=5.2.0
+aio-pika>=9.5.0
+celery[redis,rabbitmq]>=5.4.0
+
+# Vector Storage
+qdrant-client>=1.12.0
+
+# Search
+elasticsearch[async]>=8.16.0
+
+# Object Storage
+minio>=7.2.0
+
+# LLM Providers
+openai>=1.55.0
+anthropic>=0.47.0
+google-generativeai>=0.8.0
+mistralai>=1.2.0
+httpx>=0.28.0
+
+# ML & NLP
+numpy>=1.26.0
+scikit-learn>=1.5.0
+sentence-transformers>=3.3.0
+transformers>=4.46.0
+torch>=2.5.0
+spacy>=3.8.0
+paddlepaddle>=2.6.0
+paddleocr>=2.9.0
+opencv-python>=4.10.0
+PyPDF2>=3.0.0
+pillow>=11.0.0
+
+# Observability
+opentelemetry-api>=1.28.0
+opentelemetry-sdk>=1.28.0
+opentelemetry-exporter-otlp-proto-grpc>=1.28.0
+opentelemetry-instrumentation-fastapi>=0.49b0
+
+# Auth
+pyjwt>=2.10.0
+cryptography>=44.0.0
+
+# Utilities
+python-dateutil>=2.9.0
+pyyaml>=6.0.2
+orjson>=3.10.0

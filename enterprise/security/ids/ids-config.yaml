@@ -1,0 +1,149 @@
+# SafeTrack Enterprise - Intrusion Detection System Configuration
+# Integrated with Falco for runtime threat detection
+
+falco:
+  priority: warning
+  rules_file:
+    - /etc/falco/rules.d/safetrack-custom.yaml
+  outputs:
+    - name: elasticsearch
+      type: elasticsearch
+      url: http://elasticsearch:9200
+      index: safetrack-ids-alerts
+    - name: webhook
+      type: http
+      url: http://safetrack-api:4000/api/v1/alerts/security
+      headers:
+        Authorization: "Bearer ${IDS_WEBHOOK_TOKEN}"
+
+rules:
+  # Brute Force Detection
+  - id: BRUTE_FORCE_LOGIN
+    name: Brute Force Login Attempt
+    condition: >
+      evt.type = "connect" and
+      proc.name != "falco" and
+      ja3.md5 is not null and
+      (fd.cip = "0.0.0.0" or fd.cip = "::")
+    output: >
+      Brute force login detected from %fd.cip
+      (user=%user.name, pid=%proc.pid, connections=%evt.count)
+    priority: WARNING
+    rate_limit:
+      events: 10
+      window: 60
+      action: block
+      block_duration: 300
+
+  # Login Anomaly Detection
+  - id: LOGIN_ANOMALY
+    name: Anomalous Login Pattern
+    condition: >
+      evt.type = "connect" and
+      proc.name = "login" and
+      user.uid != 0
+    output: >
+      Anomalous login: user=%user.name from %fd.cip
+      (previous_logins=%user.logins.count, time_since_last=%user.logins.last)
+    priority: NOTICE
+    anomaly:
+      threshold: 3
+      window: 3600
+
+  # Geographic Anomaly Detection
+  - id: GEO_ANOMALY
+    name: Geographic Login Anomaly
+    condition: user.login.geo_ip_country != user.login.previous_geo_ip_country
+    output: >
+      Geographic anomaly: user=%user.name
+      logged in from %user.login.geo_ip_country
+      (previous: %user.login.previous_geo_ip_country)
+    priority: WARNING
+
+  # Suspicious API Activity
+  - id: SUSPICIOUS_API_ACCESS
+    name: Suspicious API Access Pattern
+    condition: >
+      evt.type = "connect" and
+      fd.sport in (4000, 8000, 8080) and
+      (evt.buffer contains "/admin" or
+       evt.buffer contains "/config" or
+       evt.buffer contains "/internal")
+    output: >
+      Suspicious API access: %fd.cip -> %fd.sip:%fd.sport
+      URI: %evt.buffer
+    priority: WARNING
+
+  # Port Scanning Detection
+  - id: PORT_SCAN
+    name: Port Scan Detection
+    condition: >
+      evt.type = "connect" and
+      (evt.time - user.last_connection_time) < 1000
+    output: >
+      Possible port scan from %fd.cip
+      (targets: %fd.sip:%fd.sports, count=%evt.count)
+    priority: CRITICAL
+    rate_limit:
+      events: 20
+      window: 10
+      action: block
+      block_duration: 600
+
+  # Data Exfiltration Detection
+  - id: DATA_EXFILTRATION
+    name: Data Exfiltration Attempt
+    condition: >
+      evt.type = "write" and
+      fd.type = "file" and
+      fd.name matches "/etc/.*" and
+      proc.name matches "curl|wget|nc|scp|rsync"
+    output: >
+      Data exfiltration: process=%proc.name
+      reading %fd.name
+      (user=%user.name, pid=%proc.pid)
+    priority: CRITICAL
+
+  # Privilege Escalation Detection
+  - id: PRIVILEGE_ESCALATION
+    name: Privilege Escalation Attempt
+    condition: >
+      evt.type = "execve" and
+      (proc.name = "sudo" or
+       proc.name = "su" or
+       proc.name = "pkexec") and
+      user.uid != 0
+    output: >
+      Privilege escalation: user=%user.name
+      ran %proc.cmdline
+    priority: CRITICAL
+
+  # Malware Detection
+  - id: MALWARE_DETECTION
+    name: Malware Signature Match
+    condition: >
+      evt.type = "execve" and
+      (proc.name matches "crypto|xmrig|minerd|masscan|zgrab"
+       or proc.cmdline matches "bash -i >& /dev/tcp/"
+       or proc.cmdline matches "/dev/tcp/"
+       or proc.cmdline matches "chmod \+s")
+    output: >
+      Malware detected: %proc.cmdline
+      (user=%user.name, pid=%proc.pid, container=%container.id)
+    priority: CRITICAL
+    action: kill_container
+
+  # Container Escape Detection
+  - id: CONTAINER_ESCAPE
+    name: Container Escape Attempt
+    condition: >
+      evt.type = "execve" and
+      (proc.cmdline matches "nsenter" or
+       proc.cmdline matches "mount --bind" or
+       proc.cmdline matches "chroot /host" or
+       proc.name = "kubectl" and user.uid != 0)
+    output: >
+      Container escape: %proc.cmdline
+      (container=%container.id, image=%container.image)
+    priority: CRITICAL
+    action: kill_container

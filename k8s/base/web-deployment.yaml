@@ -1,0 +1,58 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: safetrack-web
+  namespace: safetrack
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: safetrack-web
+  template:
+    metadata:
+      labels:
+        app: safetrack-web
+    spec:
+      containers:
+        - name: web
+          image: ghcr.io/safetrack/safetrack-enterprise/web:latest
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 80
+              name: http
+          envFrom:
+            - configMapRef:
+                name: safetrack-config
+          resources:
+            requests:
+              memory: "128Mi"
+              cpu: "100m"
+            limits:
+              memory: "256Mi"
+              cpu: "500m"
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 15
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 10
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: safetrack-web
+  namespace: safetrack
+spec:
+  selector:
+    app: safetrack-web
+  ports:
+    - port: 80
+      targetPort: 80
+      name: http
+  type: ClusterIP

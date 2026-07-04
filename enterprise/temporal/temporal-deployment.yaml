@@ -1,0 +1,111 @@
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: temporal
+  namespace: safetrack
+spec:
+  selector:
+    app: temporal
+  ports:
+    - port: 7233
+      name: grpc
+    - port: 8233
+      name: web
+  clusterIP: None
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: temporal
+  namespace: safetrack
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: temporal
+  template:
+    metadata:
+      labels:
+        app: temporal
+    spec:
+      containers:
+        - name: temporal
+          image: temporalio/auto-setup:latest
+          ports:
+            - containerPort: 7233
+              name: grpc
+            - containerPort: 8233
+              name: web
+          env:
+            - name: DB
+              value: postgresql
+            - name: POSTGRES_USER
+              value: temporal
+            - name: POSTGRES_PASSWORD
+              value: temporal
+            - name: POSTGRES_SEEDS
+              value: postgres
+            - name: DYNAMIC_CONFIG_FILE
+              value: /etc/temporal/config/dynamic.yaml
+          volumeMounts:
+            - name: temporal-config
+              mountPath: /etc/temporal/config
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "500m"
+            limits:
+              memory: "1Gi"
+              cpu: "1000m"
+      volumes:
+        - name: temporal-config
+          configMap:
+            name: temporal-config
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: temporal-config
+  namespace: safetrack
+data:
+  dynamic.yaml: |
+    frontend.keepAliveMaxConnectionAge:
+      - value: 600s
+    frontend.workerVersioningDataAPIs:
+      - value: true
+    frontend.enableUpdateWorkflowExecution:
+      - value: true
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: temporal-worker
+  namespace: safetrack
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: temporal-worker
+  template:
+    metadata:
+      labels:
+        app: temporal-worker
+    spec:
+      containers:
+        - name: worker
+          image: ghcr.io/safetrack/safetrack-enterprise/temporal-worker:latest
+          env:
+            - name: TEMPORAL_ADDRESS
+              value: temporal:7233
+            - name: TEMPORAL_NAMESPACE
+              value: safetrack-default
+            - name: TEMPORAL_TASK_QUEUE
+              value: safetrack-task-queue
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"

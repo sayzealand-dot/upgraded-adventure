@@ -1,0 +1,195 @@
+# SafeTrack Enterprise - Multi-Region PostgreSQL Replication
+# Active-Standby with streaming replication
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-replication-config
+  namespace: safetrack
+data:
+  setup-replication.sh: |
+    #!/bin/bash
+    set -e
+
+    PRIMARY_HOST=${PRIMARY_HOST:-postgres-primary}
+    REPLICATION_USER=${REPLICATION_USER:-replicator}
+    REPLICATION_PASSWORD=${REPLICATION_PASSWORD:-replicator}
+
+    if [ -f /var/lib/postgresql/data/standby.signal ]; then
+      echo "Standby mode already configured"
+      exit 0
+    fi
+
+    pg_basebackup -h ${PRIMARY_HOST} -D /var/lib/postgresql/data \
+      -U ${REPLICATION_USER} -P -v -R -X stream
+
+    cat >> /var/lib/postgresql/data/postgresql.conf <<EOF
+    primary_conninfo = 'host=${PRIMARY_HOST} port=5432 user=${REPLICATION_USER} password=${REPLICATION_PASSWORD}'
+    primary_slot_name = 'standby_1'
+    hot_standby = on
+    hot_standby_feedback = on
+    max_standby_streaming_delay = 30s
+    wal_receiver_status_interval = 10s
+    EOF
+
+    touch /var/lib/postgresql/data/standby.signal
+    echo "Replication configured"
+  postgresql-primary.conf: |
+    wal_level = logical
+    max_wal_senders = 10
+    max_replication_slots = 10
+    wal_keep_size = 1024
+    hot_standby = on
+    hot_standby_feedback = on
+    wal_log_hints = on
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-primary
+  namespace: safetrack
+  annotations:
+    service.alpha.kubernetes.io/tolerate-unready-endpoints: "true"
+spec:
+  clusterIP: None
+  ports:
+    - port: 5432
+      targetPort: 5432
+  selector:
+    app: postgres
+    role: primary
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres-replica
+  namespace: safetrack
+spec:
+  ports:
+    - port: 5432
+      targetPort: 5432
+  selector:
+    app: postgres
+    role: replica
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres-primary
+  namespace: safetrack
+spec:
+  serviceName: postgres-primary
+  replicas: 1
+  selector:
+    matchLabels:
+      app: postgres
+      role: primary
+  template:
+    metadata:
+      labels:
+        app: postgres
+        role: primary
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16
+          env:
+            - name: POSTGRES_DB
+              value: safetrack
+            - name: POSTGRES_USER
+              value: postgres
+            - name: POSTGRES_PASSWORD
+              value: postgres
+            - name: POSTGRES_INITDB_ARGS
+              value: "--wal-segsize=64"
+          ports:
+            - containerPort: 5432
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+          resources:
+            requests:
+              memory: "2Gi"
+              cpu: "1000m"
+            limits:
+              memory: "4Gi"
+              cpu: "2000m"
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 100Gi
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: postgres-replica
+  namespace: safetrack
+spec:
+  serviceName: postgres-replica
+  replicas: 2
+  selector:
+    matchLabels:
+      app: postgres
+      role: replica
+  template:
+    metadata:
+      labels:
+        app: postgres
+        role: replica
+    spec:
+      containers:
+        - name: postgres
+          image: postgres:16
+          command:
+            - /bin/bash
+            - -c
+            - |
+              if [ ! -f /var/lib/postgresql/data/standby.signal ]; then
+                /scripts/setup-replication.sh
+              fi
+              docker-entrypoint.sh postgres
+          env:
+            - name: POSTGRES_DB
+              value: safetrack
+            - name: POSTGRES_USER
+              value: postgres
+            - name: POSTGRES_PASSWORD
+              value: postgres
+            - name: PRIMARY_HOST
+              value: postgres-primary
+            - name: REPLICATION_USER
+              value: replicator
+            - name: REPLICATION_PASSWORD
+              value: replicator
+          ports:
+            - containerPort: 5432
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: scripts
+              mountPath: /scripts
+          resources:
+            requests:
+              memory: "2Gi"
+              cpu: "1000m"
+            limits:
+              memory: "4Gi"
+              cpu: "2000m"
+      volumes:
+        - name: scripts
+          configMap:
+            name: postgres-replication-config
+            defaultMode: 0755
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 100Gi

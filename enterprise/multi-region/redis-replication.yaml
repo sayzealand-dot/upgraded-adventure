@@ -1,0 +1,187 @@
+# SafeTrack Enterprise - Multi-Region Redis Replication
+# Active-Passive with Redis Enterprise / Sentinel
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: redis-replication-config
+  namespace: safetrack
+data:
+  sentinel.conf: |
+    sentinel monitor safetrack-primary redis-primary 6379 2
+    sentinel down-after-milliseconds safetrack-primary 5000
+    sentinel failover-timeout safetrack-primary 60000
+    sentinel parallel-syncs safetrack-primary 1
+    sentinel auth-pass safetrack-primary safetrack_redis
+    protected-mode no
+    loglevel notice
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis-primary
+  namespace: safetrack
+spec:
+  serviceName: redis-primary
+  replicas: 1
+  selector:
+    matchLabels:
+      app: redis
+      role: primary
+  template:
+    metadata:
+      labels:
+        app: redis
+        role: primary
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          command: ["redis-server", "--appendonly", "yes", "--requirepass", "safetrack_redis"]
+          ports:
+            - containerPort: 6379
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          resources:
+            requests:
+              memory: "1Gi"
+              cpu: "500m"
+            limits:
+              memory: "2Gi"
+              cpu: "1000m"
+          livenessProbe:
+            exec:
+              command: ["redis-cli", "ping"]
+            initialDelaySeconds: 30
+            periodSeconds: 10
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 20Gi
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: redis-replica
+  namespace: safetrack
+spec:
+  serviceName: redis-replica
+  replicas: 2
+  selector:
+    matchLabels:
+      app: redis
+      role: replica
+  template:
+    metadata:
+      labels:
+        app: redis
+        role: replica
+    spec:
+      containers:
+        - name: redis
+          image: redis:7-alpine
+          command:
+            - redis-server
+            - "--replicaof"
+            - "redis-primary 6379"
+            - "--masterauth"
+            - "safetrack_redis"
+            - "--requirepass"
+            - "safetrack_redis"
+            - "--appendonly"
+            - "yes"
+          ports:
+            - containerPort: 6379
+          resources:
+            requests:
+              memory: "1Gi"
+              cpu: "500m"
+            limits:
+              memory: "2Gi"
+              cpu: "1000m"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-sentinel
+  namespace: safetrack
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: redis-sentinel
+  template:
+    metadata:
+      labels:
+        app: redis-sentinel
+    spec:
+      containers:
+        - name: sentinel
+          image: redis:7-alpine
+          command: ["redis-sentinel", "/etc/redis/sentinel.conf"]
+          volumeMounts:
+            - name: config
+              mountPath: /etc/redis
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "100m"
+            limits:
+              memory: "512Mi"
+              cpu: "200m"
+      volumes:
+        - name: config
+          configMap:
+            name: redis-replication-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-primary
+  namespace: safetrack
+  labels:
+    app: redis
+    role: primary
+spec:
+  ports:
+    - port: 6379
+      targetPort: 6379
+  selector:
+    app: redis
+    role: primary
+  clusterIP: None
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-replica
+  namespace: safetrack
+  labels:
+    app: redis
+    role: replica
+spec:
+  ports:
+    - port: 6379
+      targetPort: 6379
+  selector:
+    app: redis
+    role: replica
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-sentinel
+  namespace: safetrack
+spec:
+  ports:
+    - port: 26379
+      targetPort: 26379
+  selector:
+    app: redis-sentinel
+  clusterIP: None

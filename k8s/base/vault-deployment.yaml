@@ -1,0 +1,116 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: safetrack-vault
+  namespace: safetrack
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: safetrack-vault
+  template:
+    metadata:
+      labels:
+        app: safetrack-vault
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8200"
+        prometheus.io/path: "/v1/sys/metrics"
+    spec:
+      containers:
+        - name: vault
+          image: hashicorp/vault:latest
+          imagePullPolicy: Always
+          args:
+            - server
+          ports:
+            - containerPort: 8200
+              name: http
+            - containerPort: 8201
+              name: cluster
+          env:
+            - name: VAULT_DEV_ROOT_TOKEN_ID
+              valueFrom:
+                secretKeyRef:
+                  name: safetrack-secrets
+                  key: VAULT_TOKEN
+            - name: VAULT_LOCAL_CONFIG
+              value: |
+                {
+                  "storage": {
+                    "raft": {
+                      "path": "/vault/data"
+                    }
+                  },
+                  "listener": {
+                    "tcp": {
+                      "address": "0.0.0.0:8200",
+                      "tls_disable": true
+                    }
+                  },
+                  "default_lease_ttl": "168h",
+                  "max_lease_ttl": "720h",
+                  "ui": true
+                }
+          volumeMounts:
+            - name: vault-data
+              mountPath: /vault/data
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+          livenessProbe:
+            httpGet:
+              path: /v1/sys/health
+              port: 8200
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /v1/sys/health
+              port: 8200
+            initialDelaySeconds: 15
+            periodSeconds: 10
+          securityContext:
+            capabilities:
+              add:
+                - IPC_LOCK
+      volumes:
+        - name: vault-data
+          persistentVolumeClaim:
+            claimName: vault-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: safetrack-vault
+  namespace: safetrack
+  labels:
+    app: safetrack-vault
+spec:
+  selector:
+    app: safetrack-vault
+  ports:
+    - port: 8200
+      targetPort: 8200
+      name: http
+    - port: 8201
+      targetPort: 8201
+      name: cluster
+  type: ClusterIP
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: vault-data
+  namespace: safetrack
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+  storageClassName: standard

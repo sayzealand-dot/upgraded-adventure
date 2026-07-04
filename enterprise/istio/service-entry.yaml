@@ -1,0 +1,42 @@
+---
+apiVersion: networking.istio.io/v1beta1
+kind: ServiceEntry
+metadata:
+  name: external-elasticsearch
+  namespace: safetrack
+spec:
+  hosts:
+    - elasticsearch.safetrack.svc.cluster.local
+  ports:
+    - number: 9200
+      name: http
+      protocol: HTTP
+  resolution: DNS
+---
+apiVersion: networking.istio.io/v1beta1
+kind: ServiceEntry
+metadata:
+  name: external-minio
+  namespace: safetrack
+spec:
+  hosts:
+    - minio.safetrack.svc.cluster.local
+  ports:
+    - number: 9000
+      name: http
+      protocol: HTTP
+  resolution: DNS
+---
+apiVersion: networking.istio.io/v1beta1
+kind: ServiceEntry
+metadata:
+  name: external-ai-service
+  namespace: safetrack
+spec:
+  hosts:
+    - ai-service.safetrack.svc.cluster.local
+  ports:
+    - number: 8000
+      name: http
+      protocol: HTTP
+  resolution: DNS

@@ -1,0 +1,178 @@
+# SafeTrack Enterprise - Helm Values
+environment: production
+replicaCount: 3
+
+image:
+  registry: ghcr.io/safetrack
+  tag: latest
+  pullPolicy: Always
+
+# Service Configuration
+services:
+  api:
+    enabled: true
+    port: 4000
+    resources:
+      requests:
+        memory: 256Mi
+        cpu: 250m
+      limits:
+        memory: 1Gi
+        cpu: 1000m
+    autoscaling:
+      enabled: true
+      minReplicas: 3
+      maxReplicas: 10
+      targetCPUUtilizationPercentage: 70
+      targetMemoryUtilizationPercentage: 80
+
+  web:
+    enabled: true
+    port: 80
+    resources:
+      requests:
+        memory: 128Mi
+        cpu: 100m
+      limits:
+        memory: 512Mi
+        cpu: 500m
+    autoscaling:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 6
+      targetCPUUtilizationPercentage: 70
+
+  gateway:
+    enabled: true
+    port: 8080
+    resources:
+      requests:
+        memory: 256Mi
+        cpu: 200m
+      limits:
+        memory: 512Mi
+        cpu: 500m
+    autoscaling:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 6
+      targetCPUUtilizationPercentage: 70
+
+  ai-service:
+    enabled: true
+    port: 8000
+    resources:
+      requests:
+        memory: 1Gi
+        cpu: 500m
+      limits:
+        memory: 4Gi
+        cpu: 2000m
+    autoscaling:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 8
+      targetCPUUtilizationPercentage: 60
+      targetMemoryUtilizationPercentage: 70
+
+# Enterprise Features
+enterprise:
+  auth:
+    mfa:
+      enabled: true
+      totpEnabled: true
+      backupCodes: true
+    session:
+      timeout: 3600
+      maxSessionsPerUser: 5
+    passwordPolicy:
+      minLength: 12
+      requireUppercase: true
+      requireLowercase: true
+      requireNumbers: true
+      requireSpecial: true
+      historyCount: 5
+      expiryDays: 90
+    lockout:
+      maxAttempts: 5
+      duration: 900
+    oauth:
+      google:
+        enabled: true
+      oidc:
+        enabled: false
+      saml:
+        enabled: false
+
+  vault:
+    enabled: true
+    address: http://vault:8200
+    autoUnseal: true
+
+  istio:
+    enabled: true
+    mtls: strict
+    tracing: true
+
+  opa:
+    enabled: true
+    policyPath: /policies
+
+  temporal:
+    enabled: true
+    namespace: safetrack-default
+    taskQueue: safetrack-task-queue
+
+  unleash:
+    enabled: true
+    apiUrl: http://unleash:4242
+
+  rateLimiting:
+    enabled: true
+    redisBacked: true
+    defaultLimit: 1000
+    burstLimit: 1500
+
+  security:
+    waf:
+      enabled: true
+      modsecurity: true
+      owaspCrs: true
+    ids:
+      enabled: true
+      falco: true
+    runtime:
+      enabled: true
+      containerDrift: true
+
+  backup:
+    enabled: true
+    schedule: "0 */6 * * *"
+    retention: 30
+    pitr: true
+
+  multiRegion:
+    enabled: false
+    regions: []
+
+# Monitoring
+monitoring:
+  prometheus:
+    enabled: true
+    retention: 15d
+  grafana:
+    enabled: true
+    dashboards: true
+  alertmanager:
+    enabled: true
+    slackWebhook: ""
+    pagerdutyKey: ""
+
+# Global environment variables
+global:
+  environment: production
+  logLevel: info
+  tracing:
+    enabled: true
+    exporter: otlp
+    endpoint: otel-collector:4317

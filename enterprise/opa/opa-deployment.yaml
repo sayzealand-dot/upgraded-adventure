@@ -1,0 +1,143 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: opa-policies
+  namespace: safetrack
+data:
+  authz.rego: |
+    package safetrack.authz
+    default allow = false
+    allow if { input.role in ["SUPER_ADMIN", "ADMIN"] }
+    allow if { input.action == "read" }
+    allow if { input.action == "write"; input.role in ["SUPER_ADMIN", "ADMIN", "ANALYST"] }
+  incidents.rego: |
+    package safetrack.incidents
+    default allow = false
+    allow if { input.action in ["create", "read"] }
+    allow if { input.action in ["update", "delete"]; input.role in ["SUPER_ADMIN", "ADMIN"] }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: opa
+  namespace: safetrack
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: opa
+  template:
+    metadata:
+      labels:
+        app: opa
+    spec:
+      containers:
+        - name: opa
+          image: openpolicyagent/opa:latest
+          args:
+            - "run"
+            - "--server"
+            - "--addr=:8181"
+            - "--log-format=json"
+            - "--log-level=info"
+            - "/policies"
+          ports:
+            - containerPort: 8181
+              name: http
+          volumeMounts:
+            - name: opa-policies
+              mountPath: /policies
+              readOnly: true
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 8181
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8181
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+      volumes:
+        - name: opa-policies
+          configMap:
+            name: opa-policies
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: opa
+  namespace: safetrack
+  labels:
+    app: opa
+spec:
+  selector:
+    app: opa
+  ports:
+    - port: 8181
+      targetPort: 8181
+      name: http
+  type: ClusterIP
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: opa-envoy-config
+  namespace: safetrack
+data:
+  envoy.yaml: |
+    static_resources:
+      listeners:
+        - address:
+            socket_address:
+              address: 0.0.0.0
+              port_value: 9191
+          filter_chains:
+            - filters:
+                - name: envoy.filters.network.http_connection_manager
+                  config:
+                    codec_type: AUTO
+                    stat_prefix: opa
+                    route_config:
+                      virtual_hosts:
+                        - name: opa
+                          domains: ["*"]
+                          routes:
+                            - match: { prefix: "/" }
+                              route: { cluster: opa }
+                    http_filters:
+                      - name: envoy.filters.http.ext_authz
+                        config:
+                          services:
+                            grpc_service:
+                              envoy_grpc:
+                                cluster_name: opa-ext-authz
+                      - name: envoy.filters.http.router
+      clusters:
+        - name: opa
+          connect_timeout: 1s
+          type: STRICT_DNS
+          lb_policy: ROUND_ROBIN
+          hosts:
+            - socket_address:
+                address: opa
+                port_value: 8181
+        - name: opa-ext-authz
+          connect_timeout: 1s
+          type: STRICT_DNS
+          lb_policy: ROUND_ROBIN
+          http2_protocol_options: {}
+          hosts:
+            - socket_address:
+                address: opa
+                port_value: 9191

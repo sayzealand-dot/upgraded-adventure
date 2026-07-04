@@ -1,0 +1,196 @@
+# SafeTrack Enterprise - WAF Rules (ModSecurity / Coraza compatible)
+# Deployed via ingress-nginx with ModSecurity or standalone Coraza
+
+rules:
+  - id: 1000
+    name: SQL Injection Prevention
+    phase: 1
+    action: block
+    severity: critical
+    description: Blocks common SQL injection patterns
+    patterns:
+      - "'\\s*OR\\s*'\\s*'"
+      - "\\bUNION\\b.*\\bSELECT\\b"
+      - "\\bDROP\\b.*\\bTABLE\\b"
+      - "\\bDELETE\\b.*\\bFROM\\b"
+      - "\\bINSERT\\s+INTO\\b"
+      - "\\bEXEC\\b.*\\("
+      - "\\bxp_cmdshell\\b"
+      - "\\bWAITFOR\\b.*\\bDELAY\\b"
+      - "\\bSLEEP\\b\\s*\\("
+      - "\\bBENCHMARK\\b\\s*\\("
+      - "'\\s*--\\s*"
+      - "\\bSELECT\\b.*\\bFROM\\b"
+      - "\\bALTER\\b.*\\bTABLE\\b"
+
+  - id: 2000
+    name: Cross-Site Scripting (XSS) Prevention
+    phase: 1
+    action: block
+    severity: critical
+    description: Blocks XSS attack vectors
+    patterns:
+      - "<script[^>]*>.*</script>"
+      - "javascript:\\s*"
+      - "onerror\\s*="
+      - "onload\\s*="
+      - "onclick\\s*="
+      - "onmouseover\\s*="
+      - "onfocus\\s*="
+      - "onchange\\s*="
+      - "alert\\s*\\("
+      - "document\\.cookie"
+      - "eval\\s*\\("
+      - "<iframe[^>]*>"
+      - "<embed[^>]*>"
+      - "<object[^>]*>"
+      - "<svg[^>]*>.*<script"
+      - "\\bdocument\\.write\\b"
+      - "\\bwindow\\.location\\b"
+      - "\\bdocument\\.location\\b"
+
+  - id: 3000
+    name: Remote Code Execution (RCE) Prevention
+    phase: 1
+    action: block
+    severity: critical
+    description: Blocks RCE attack patterns
+    patterns:
+      - "\\bsystem\\s*\\("
+      - "\\bexec\\s*\\("
+      - "\\bshell_exec\\b"
+      - "\\bpassthru\\b"
+      - "\\bproc_open\\b"
+      - "\\bpopen\\b"
+      - "\\bassert\\s*\\("
+      - "\\bcreate_function\\b"
+      - "\\bcurl_exec\\b"
+      - "\\.\\s*\\.\\s*/"
+      - "\\$\\(.*\\)"
+      - "`.*`"
+      - "\\|\\s*\\w+"
+      - "\\bRuntime\\.getRuntime\\b"
+      - "\\bProcessBuilder\\b"
+      - ";\\s*\\w+\\s+"
+      - "\\beval\\s*\\("
+
+  - id: 4000
+    name: Path Traversal Prevention
+    phase: 1
+    action: block
+    severity: high
+    description: Blocks directory traversal attempts
+    patterns:
+      - "\\.\\./"
+      - "\\.\\.\\\\"
+      - "\\/etc\\/passwd"
+      - "\\/etc\\/shadow"
+      - "\\/windows\\/system32"
+      - "\\/\\.env"
+      - "\\.\\.%2f"
+      - "%2e%2e%2f"
+
+  - id: 5000
+    name: File Upload Attack Prevention
+    phase: 2
+    action: block
+    severity: high
+    description: Blocks malicious file uploads
+    conditions:
+      - field: content_type
+        operator: not_match
+        values:
+          - "image/jpeg"
+          - "image/png"
+          - "image/gif"
+          - "image/webp"
+          - "application/pdf"
+          - "text/plain"
+          - "text/csv"
+          - "application/json"
+          - "application/vnd.openxmlformats-officedocument.*"
+      - field: file_extension
+        operator: match
+        values:
+          - "\\.exe$"
+          - "\\.bat$"
+          - "\\.cmd$"
+          - "\\.sh$"
+          - "\\.ps1$"
+          - "\\.vbs$"
+          - "\\.js$"
+          - "\\.jsp$"
+          - "\\.php$"
+          - "\\.asp$"
+          - "\\.aspx$"
+          - "\\.war$"
+          - "\\.jar$"
+          - "\\.py$"
+          - "\\.pl$"
+          - "\\.dll$"
+          - "\\.sys$"
+      - field: file_size
+        operator: gt
+        values:
+          - 10485760
+
+  - id: 6000
+    name: CSRF Prevention
+    phase: 1
+    action: block
+    severity: medium
+    description: Blocks requests without proper CSRF tokens for state-changing operations
+    conditions:
+      - field: method
+        operator: match
+        values:
+          - POST
+          - PUT
+          - PATCH
+          - DELETE
+      - field: header
+        operator: missing
+        values:
+          - X-CSRF-Token
+          - X-Requested-With
+
+  - id: 7000
+    name: API Abuse Prevention
+    phase: 1
+    action: block
+    severity: high
+    description: Blocks API abuse patterns
+    patterns:
+      - "^\\s*$"
+      - "\\%00"
+      - "\\x00"
+      - "\\x0d\\x0a"
+    conditions:
+      - field: query_string_length
+        operator: gt
+        values:
+          - 2000
+      - field: body_length
+        operator: gt
+        values:
+          - 100000
+
+  - id: 8000
+    name: IP Reputation Blocklist
+    phase: 1
+    action: block
+    severity: critical
+    description: Blocks requests from known malicious IPs
+    source: threat_intel_feeds
+
+  - id: 9000
+    name: Rate Limit Enforcement
+    phase: 1
+    action: block
+    severity: medium
+    description: Enforces API rate limits at WAF level
+    rate_limit:
+      requests: 1000
+      window: 60
+      block_duration: 120
+      key: ip

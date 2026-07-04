@@ -1,0 +1,99 @@
+---
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: safetrack-api-canary
+  namespace: safetrack
+spec:
+  hosts:
+    - safetrack-api
+  http:
+    - match:
+        - headers:
+            x-canary:
+              exact: "true"
+        - headers:
+            x-version:
+              exact: "v2"
+      route:
+        - destination:
+            host: safetrack-api
+            subset: v2
+          weight: 100
+    - route:
+        - destination:
+            host: safetrack-api
+            subset: v1
+          weight: 90
+        - destination:
+            host: safetrack-api
+            subset: v2
+          weight: 10
+---
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: safetrack-api-canary
+  namespace: safetrack
+spec:
+  host: safetrack-api
+  subsets:
+    - name: v1
+      labels:
+        version: v1
+    - name: v2
+      labels:
+        version: v2
+  trafficPolicy:
+    tls:
+      mode: ISTIO_MUTUAL
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: safetrack-api-v2
+  namespace: safetrack
+  labels:
+    app: safetrack-api
+    version: v2
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: safetrack-api
+      version: v2
+  template:
+    metadata:
+      labels:
+        app: safetrack-api
+        version: v2
+    spec:
+      containers:
+        - name: api
+          image: ghcr.io/safetrack/safetrack-enterprise/api:canary
+          ports:
+            - containerPort: 4000
+          envFrom:
+            - configMapRef:
+                name: safetrack-config
+            - secretRef:
+                name: safetrack-secrets
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "1Gi"
+              cpu: "1000m"
+          livenessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: 4000
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: 4000
+            initialDelaySeconds: 15
+            periodSeconds: 10

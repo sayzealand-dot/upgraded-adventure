@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "safetrack.fullname" . }}-enterprise-config
+  namespace: {{ .Release.Namespace }}
+data:
+  MFA_ENABLED: "{{ .Values.enterprise.auth.mfa.enabled }}"
+  TOTP_ENABLED: "{{ .Values.enterprise.auth.mfa.totpEnabled }}"
+  BACKUP_CODES_ENABLED: "{{ .Values.enterprise.auth.mfa.backupCodes }}"
+  SESSION_TIMEOUT: "{{ .Values.enterprise.auth.session.timeout }}"
+  MAX_SESSIONS_PER_USER: "{{ .Values.enterprise.auth.session.maxSessionsPerUser }}"
+  PASSWORD_MIN_LENGTH: "{{ .Values.enterprise.auth.passwordPolicy.minLength }}"
+  PASSWORD_HISTORY_COUNT: "{{ .Values.enterprise.auth.passwordPolicy.historyCount }}"
+  PASSWORD_EXPIRY_DAYS: "{{ .Values.enterprise.auth.passwordPolicy.expiryDays }}"
+  LOCKOUT_MAX_ATTEMPTS: "{{ .Values.enterprise.auth.lockout.maxAttempts }}"
+  LOCKOUT_DURATION: "{{ .Values.enterprise.auth.lockout.duration }}"
+  VAULT_ENABLED: "{{ .Values.enterprise.vault.enabled }}"
+  ISTIO_ENABLED: "{{ .Values.enterprise.istio.enabled }}"
+  OPA_ENABLED: "{{ .Values.enterprise.opa.enabled }}"
+  TEMPORAL_ENABLED: "{{ .Values.enterprise.temporal.enabled }}"
+  UNLEASH_ENABLED: "{{ .Values.enterprise.unleash.enabled }}"
+  RATE_LIMITING_ENABLED: "{{ .Values.enterprise.rateLimiting.enabled }}"
+  WAF_ENABLED: "{{ .Values.enterprise.security.waf.enabled }}"
+  IDS_ENABLED: "{{ .Values.enterprise.security.ids.enabled }}"
+  BACKUP_ENABLED: "{{ .Values.enterprise.backup.enabled }}"
+  MULTI_REGION_ENABLED: "{{ .Values.enterprise.multiRegion.enabled }}"

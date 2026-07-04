@@ -1,0 +1,142 @@
+groups:
+  - name: safetrack-alerts
+    interval: 30s
+    rules:
+      - alert: HighErrorRate
+        expr: rate(http_requests_total{status=~"5.."}[5m]) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "High error rate on {{ $labels.service }}"
+          description: "Error rate is {{ $value | humanizePercentage }} on {{ $labels.service }}"
+
+      - alert: ServiceDown
+        expr: up{namespace="safetrack"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Service {{ $labels.service }} is down"
+          description: "{{ $labels.service }} has been down for more than 1 minute"
+
+      - alert: HighAuthFailure
+        expr: rate(safetrack_auth_logins_failed_total[5m]) > 10
+        for: 5m
+        labels:
+          severity: warning
+          team: security
+        annotations:
+          summary: "High authentication failure rate"
+          description: "{{ $value | humanize }} auth failures per second"
+
+      - alert: BruteForceDetected
+        expr: rate(safetrack_auth_logins_failed_total[1m]) > 50
+        for: 1m
+        labels:
+          severity: critical
+          team: security
+        annotations:
+          summary: "Possible brute force attack detected"
+          description: "{{ $value | humanize }} auth failures per second"
+
+      - alert: RateLimitExceeded
+        expr: rate(safetrack_rate_limit_blocked_total[5m]) > 100
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "High rate limit blocking"
+          description: "{{ $value | humanize }} requests blocked per second"
+
+      - alert: WAFBlockingTraffic
+        expr: rate(safetrack_waf_blocked_total[5m]) > 50
+        for: 5m
+        labels:
+          severity: warning
+          team: security
+        annotations:
+          summary: "WAF blocking significant traffic"
+          description: "{{ $value | humanize }} requests blocked per second"
+
+      - alert: IDSCriticalAlert
+        expr: rate(safetrack_ids_alerts_total{severity="critical"}[5m]) > 0
+        for: 1m
+        labels:
+          severity: critical
+          team: security
+        annotations:
+          summary: "IDS critical alert"
+          description: "Critical security event detected"
+
+      - alert: VaultUnreachable
+        expr: vault_up == 0
+        for: 1m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Vault is unreachable"
+          description: "Hashicorp Vault service is down"
+
+      - alert: DatabaseReplicationLag
+        expr: pg_replication_lag > 60
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Database replication lag"
+          description: "Replication lag is {{ $value }}s"
+
+      - alert: CertificateExpiring
+        expr: (certificate_expiry_timestamp - time()) < 604800
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "SSL certificate expiring soon"
+          description: "Certificate expires in {{ $value | humanizeDuration }}"
+
+      - alert: DiskSpaceLow
+        expr: node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"} < 0.1
+        for: 5m
+        labels:
+          severity: critical
+          team: platform
+        annotations:
+          summary: "Low disk space"
+          description: "Less than 10% disk space available"
+
+      - alert: MemoryPressure
+        expr: node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes < 0.1
+        for: 5m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Memory pressure"
+          description: "Less than 10% memory available"
+
+      - alert: TemporalWorkflowFailure
+        expr: rate(temporal_workflows_failed_total[5m]) > 0
+        for: 2m
+        labels:
+          severity: warning
+          team: platform
+        annotations:
+          summary: "Temporal workflow failures"
+          description: "Workflow failures detected"
+
+      - alert: RBACDenialSpike
+        expr: rate(safetrack_rbac_denials_total[5m]) > 100
+        for: 5m
+        labels:
+          severity: warning
+          team: security
+        annotations:
+          summary: "RBAC denial spike"
+          description: "High rate of authorization denials"

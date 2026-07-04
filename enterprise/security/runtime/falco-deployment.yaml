@@ -1,0 +1,162 @@
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: falco
+  namespace: safetrack
+  labels:
+    app: falco
+spec:
+  selector:
+    matchLabels:
+      app: falco
+  template:
+    metadata:
+      labels:
+        app: falco
+    spec:
+      serviceAccountName: falco
+      hostPID: true
+      hostNetwork: true
+      tolerations:
+        - effect: NoSchedule
+          operator: Exists
+        - key: CriticalAddonsOnly
+          operator: Exists
+      containers:
+        - name: falco
+          image: falcosecurity/falco:latest
+          securityContext:
+            privileged: true
+          env:
+            - name: HOST_ROOT
+              value: /host
+          volumeMounts:
+            - name: dev-fs
+              mountPath: /dev
+              readOnly: true
+            - name: proc-fs
+              mountPath: /host/proc
+              readOnly: true
+            - name: boot-fs
+              mountPath: /host/boot
+              readOnly: true
+            - name: lib-modules
+              mountPath: /host/lib/modules
+              readOnly: true
+            - name: usr-fs
+              mountPath: /host/usr
+              readOnly: true
+            - name: etc-fs
+              mountPath: /host/etc
+              readOnly: true
+            - name: falco-config
+              mountPath: /etc/falco
+            - name: falco-rules
+              mountPath: /etc/falco/rules.d
+          resources:
+            requests:
+              memory: "512Mi"
+              cpu: "500m"
+            limits:
+              memory: "1Gi"
+              cpu: "1000m"
+      volumes:
+        - name: dev-fs
+          hostPath:
+            path: /dev
+        - name: proc-fs
+          hostPath:
+            path: /proc
+        - name: boot-fs
+          hostPath:
+            path: /boot
+        - name: lib-modules
+          hostPath:
+            path: /lib/modules
+        - name: usr-fs
+          hostPath:
+            path: /usr
+        - name: etc-fs
+          hostPath:
+            path: /etc
+        - name: falco-config
+          configMap:
+            name: falco-config
+        - name: falco-rules
+          configMap:
+            name: falco-rules
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: falco-config
+  namespace: safetrack
+data:
+  falco.yaml: |
+    priority: warning
+    json_output: true
+    json_include_output_property: true
+    stdout_output:
+      enabled: true
+    syslog_output:
+      enabled: true
+    file_output:
+      enabled: true
+      filename: /var/log/falco/events.log
+    http_output:
+      enabled: true
+      url: http://safetrack-api:4000/api/v1/alerts/security
+    webserver:
+      enabled: true
+      listen_port: 8765
+      k8s_healthz_endpoint: /healthz
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: falco-rules
+  namespace: safetrack
+data:
+  safetrack-custom.yaml: |
+    - required_engine_version: 2
+    - list: safetrack_sensitive_files
+      items: ["/etc/kubernetes", "/var/lib/etcd", "/etc/vault", "/etc/secret"]
+    - rule: SafeTrack Sensitive File Access
+      desc: Detect access to sensitive files
+      condition: open_write and fd.name in (safetrack_sensitive_files)
+      output: Sensitive file access (user=%user.name file=%fd.name)
+      priority: CRITICAL
+    - rule: SafeTrack Container Drift
+      desc: New executable in container
+      condition: spawned_process and container.id != host
+      output: Container drift (proc=%proc.name cmdline=%proc.cmdline container=%container.id)
+      priority: WARNING
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: falco
+  namespace: safetrack
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: falco
+rules:
+  - apiGroups: [""]
+    resources: ["pods", "namespaces"]
+    verbs: ["get", "list", "watch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: falco
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: falco
+subjects:
+  - kind: ServiceAccount
+    name: falco
+    namespace: safetrack

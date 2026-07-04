@@ -1,0 +1,521 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  SUPER_ADMIN
+  ADMIN
+  ANALYST
+  INTELLIGENCE_OFFICER
+  FIELD_AGENT
+  VIEWER
+}
+
+enum IncidentStatus {
+  REPORTED
+  VERIFIED
+  INVESTIGATING
+  CONFIRMED
+  DISMISSED
+  ACTIONED
+}
+
+enum IncidentSeverity {
+  CRITICAL
+  HIGH
+  MEDIUM
+  LOW
+  INFORMATIONAL
+}
+
+enum IncidentCategory {
+  SECURITY_BREACH
+  TERRORIST_ATTACK
+  KIDNAPPING
+  ROBBERY
+  ASSAULT
+  VEHICLE_HIJACKING
+  BOMB_THREAT
+  IED
+  ARMED_CONFLICT
+  CIVIL_UNREST
+  NATURAL_DISASTER
+  HUMANITARIAN_CRISIS
+  CYBER_ATTACK
+  SURVEILLANCE
+  SUSPICIOUS_ACTIVITY
+  OTHER
+}
+
+enum AlertSeverity {
+  CRITICAL
+  HIGH
+  MEDIUM
+  LOW
+}
+
+enum AlertStatus {
+  ACTIVE
+  ACKNOWLEDGED
+  RESOLVED
+  EXPIRED
+}
+
+enum SourceType {
+  OSINT
+  SOCIAL_MEDIA
+  NEWS
+  GOVERNMENT
+  NGO_REPORT
+  FIELD_REPORT
+  SATELLITE
+  SIGNALS
+  HUMAN_INTELLIGENCE
+  PARTNER_SHARED
+}
+
+enum SourceReliability {
+  CONFIRMED
+  LIKELY
+  POSSIBLE
+  UNLIKELY
+  UNKNOWN
+}
+
+enum AuditAction {
+  CREATE
+  UPDATE
+  DELETE
+  LOGIN
+  LOGOUT
+  LOGIN_FAILED
+  SSO_LOGIN
+  LOGOUT_ALL
+  PASSWORD_CHANGE
+  EXPORT
+  VIEW
+  APPROVE
+  REJECT
+  ASSIGN
+}
+
+model User {
+  id                  String           @id @default(uuid()) @db.Uuid
+  email               String           @unique
+  username            String           @unique
+  passwordHash        String
+  firstName           String
+  lastName            String
+  title               String?
+  organization        String?
+  department          String?
+  phone               String?
+  avatarUrl           String?
+  region              String?
+  clearanceLevel      String?
+  isActive            Boolean          @default(true)
+  isVerified          Boolean          @default(false)
+  isLocked            Boolean          @default(false)
+  lockedUntil         DateTime?
+  failedLoginAttempts Int              @default(0)
+  mfaEnabled          Boolean          @default(false)
+  mfaSecret           String?
+  mfaBackupCodes      Json?
+  oauthProvider       String?
+  oauthId             String?
+  lastLoginAt         DateTime?
+  passwordChangedAt   DateTime         @default(now())
+  roleId              String           @db.Uuid
+  role                Role             @relation(fields: [roleId], references: [id])
+  rolePermissions     UserRolePermission[]
+  passwordHistory     PasswordHistory[]
+  devices             UserDevice[]
+  sessions            Session[]
+  reportedIncidents   Incident[]       @relation("ReportedIncidents")
+  assignedIncidents   Incident[]       @relation("AssignedIncidents")
+  reports             Report[]
+  alerts              Alert[]
+  assignedAlerts      Alert[]          @relation("AssignedAlerts")
+  notifications       Notification[]
+  auditLogs           AuditLog[]
+  refreshTokens       RefreshToken[]
+  incidentTimelines   IncidentTimeline[]
+  incidentComments    IncidentComment[]
+  uploadedFiles       File[]
+  createdSources      Source[]
+  blogPosts           BlogPost[]
+  dashboardWidgets    DashboardWidget[]
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+  deletedAt           DateTime?
+
+  @@index([email])
+  @@index([roleId])
+  @@index([oauthProvider, oauthId])
+}
+
+model UserDevice {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deviceName  String
+  deviceType  String
+  deviceId    String   @unique
+  isTrusted   Boolean  @default(false)
+  lastUsedAt  DateTime @default(now())
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([userId])
+  @@index([deviceId])
+}
+
+model Session {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ipAddress  String?
+  userAgent  String?
+  isValid    Boolean   @default(true)
+  expiresAt  DateTime?
+  revokedAt  DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([userId])
+  @@index([id])
+}
+
+model PasswordHistory {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @db.Uuid
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  passwordHash String
+  createdAt    DateTime @default(now())
+
+  @@index([userId])
+}
+
+model Permission {
+  id          String               @id @default(uuid()) @db.Uuid
+  name        String               @unique
+  description String?
+  category    String?
+  rolePermissions UserRolePermission[]
+  createdAt   DateTime             @default(now())
+}
+
+model UserRolePermission {
+  id           String     @id @default(uuid()) @db.Uuid
+  userId       String     @db.Uuid
+  user         User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  permissionId String     @db.Uuid
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  createdAt    DateTime   @default(now())
+
+  @@unique([userId, permissionId])
+  @@index([userId])
+  @@index([permissionId])
+}
+
+model Role {
+  id          String   @id @default(uuid()) @db.Uuid
+  name        UserRole @unique
+  description String?
+  permissions Json     @default("[]")
+  users       User[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid()) @db.Uuid
+  token     String    @unique
+  userId    String    @db.Uuid
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  familyId  String?
+  expiresAt DateTime
+  createdAt DateTime  @default(now())
+  revokedAt DateTime?
+
+  @@index([token])
+  @@index([userId])
+  @@index([familyId])
+}
+
+model Incident {
+  id              String            @id @default(uuid()) @db.Uuid
+  title           String
+  description     String            @db.Text
+  status          IncidentStatus    @default(REPORTED)
+  severity        IncidentSeverity  @default(MEDIUM)
+  category        IncidentCategory
+  incidentDate    DateTime
+  location        String?
+  latitude        Float?
+  longitude       Float?
+  address         String?
+  city            String?
+  region          String?
+  country         String            @default("Somalia")
+  source          String?
+  sourceType      SourceType?
+  sourceReliability SourceReliability?
+  confidenceScore Float?            @default(0)
+  tags            String[]
+  relatedIncidents String[]
+  isVerified      Boolean           @default(false)
+  verifiedBy      String?
+  verifiedAt      DateTime?
+  assignedToId    String?           @db.Uuid
+  assignedTo      User?             @relation("AssignedIncidents", fields: [assignedToId], references: [id])
+  reportedById    String            @db.Uuid
+  reportedBy      User              @relation("ReportedIncidents", fields: [reportedById], references: [id])
+  attachments     File[]
+  reports         Report[]
+  alerts          Alert[]
+  aiAnalysis      AiAnalysis?
+  timeline        IncidentTimeline[]
+  comments        IncidentComment[]
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  deletedAt       DateTime?
+
+  @@index([status])
+  @@index([severity])
+  @@index([category])
+  @@index([incidentDate])
+  @@index([latitude, longitude])
+  @@index([region])
+  @@index([assignedToId])
+  @@index([reportedById])
+}
+
+model IncidentTimeline {
+  id         String   @id @default(uuid()) @db.Uuid
+  incidentId String   @db.Uuid
+  incident   Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  action     String
+  description String  @db.Text
+  userId     String?  @db.Uuid
+  user       User?    @relation(fields: [userId], references: [id])
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([incidentId])
+}
+
+model IncidentComment {
+  id         String   @id @default(uuid()) @db.Uuid
+  incidentId String   @db.Uuid
+  incident   Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  content    String   @db.Text
+  userId     String   @db.Uuid
+  user       User     @relation(fields: [userId], references: [id])
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([incidentId])
+}
+
+model AiAnalysis {
+  id              String   @id @default(uuid()) @db.Uuid
+  incidentId      String   @unique @db.Uuid
+  incident        Incident @relation(fields: [incidentId], references: [id], onDelete: Cascade)
+  summary         String   @db.Text
+  entities        Json     @default("[]")
+  threatScore     Float    @default(0)
+  confidenceScore Float    @default(0)
+  classification  String?
+  sentiment       String?
+  geolocation     Json?
+  timeline        Json?
+  duplicates      String[]
+  relatedIncidents String[]
+  rawAnalysis     Json?
+  modelVersion    String?
+  processedAt     DateTime @default(now())
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
+model Alert {
+  id          String        @id @default(uuid()) @db.Uuid
+  title       String
+  description String        @db.Text
+  severity    AlertSeverity @default(MEDIUM)
+  status      AlertStatus   @default(ACTIVE)
+  incidentId  String?       @db.Uuid
+  incident    Incident?     @relation(fields: [incidentId], references: [id])
+  userId      String?       @db.Uuid
+  user        User?         @relation(fields: [userId], references: [id])
+  assignedToId String?      @db.Uuid
+  assignedTo  User?         @relation("AssignedAlerts", fields: [assignedToId], references: [id])
+  region      String?
+  expiresAt   DateTime?
+  acknowledgedAt DateTime?
+  resolvedAt  DateTime?
+  metadata    Json?
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+
+  @@index([severity])
+  @@index([status])
+  @@index([incidentId])
+  @@index([userId])
+}
+
+model Report {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String
+  type        String
+  description String   @db.Text
+  content     Json?
+  format      String   @default("PDF")
+  status      String   @default("DRAFT")
+  incidentId  String?  @db.Uuid
+  incident    Incident? @relation(fields: [incidentId], references: [id])
+  authorId    String   @db.Uuid
+  author      User     @relation(fields: [authorId], references: [id])
+  generatedAt DateTime?
+  fileUrl     String?
+  metadata    Json?
+  attachments File[]
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  deletedAt   DateTime?
+
+  @@index([type])
+  @@index([status])
+  @@index([authorId])
+  @@index([incidentId])
+}
+
+model File {
+  id          String   @id @default(uuid()) @db.Uuid
+  filename    String
+  originalName String
+  mimeType    String
+  size        Int
+  url         String
+  bucket      String   @default("safetrack")
+  key         String
+  incidentId  String?  @db.Uuid
+  incident    Incident? @relation(fields: [incidentId], references: [id])
+  reportId    String?  @db.Uuid
+  report      Report?  @relation(fields: [reportId], references: [id])
+  uploadedById String  @db.Uuid
+  uploadedBy  User     @relation(fields: [uploadedById], references: [id])
+  isPublic    Boolean  @default(false)
+  metadata    Json?
+  createdAt   DateTime @default(now())
+  deletedAt   DateTime?
+
+  @@index([incidentId])
+  @@index([uploadedById])
+}
+
+model Source {
+  id          String        @id @default(uuid()) @db.Uuid
+  name        String
+  type        SourceType
+  url         String?
+  apiEndpoint String?
+  apiKey      String?
+  reliability SourceReliability @default(UNKNOWN)
+  isActive    Boolean       @default(true)
+  lastCollectedAt DateTime?
+  metadata    Json?
+  createdById String        @db.Uuid
+  createdBy   User          @relation(fields: [createdById], references: [id])
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  deletedAt   DateTime?
+
+  @@index([type])
+  @@index([isActive])
+}
+
+model BlogPost {
+  id          String   @id @default(uuid()) @db.Uuid
+  title       String
+  slug        String   @unique
+  excerpt     String?  @db.Text
+  content     String   @db.Text
+  coverImage  String?
+  tags        String[]
+  published   Boolean  @default(false)
+  publishedAt DateTime?
+  authorId    String   @db.Uuid
+  author      User     @relation(fields: [authorId], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  deletedAt   DateTime?
+
+  @@index([slug])
+  @@index([published])
+  @@index([authorId])
+}
+
+model Notification {
+  id        String   @id @default(uuid()) @db.Uuid
+  type      String
+  title     String
+  message   String   @db.Text
+  data      Json?
+  read      Boolean  @default(false)
+  readAt    DateTime?
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@index([userId, read])
+  @@index([createdAt])
+}
+
+model AuditLog {
+  id         String   @id @default(uuid()) @db.Uuid
+  action     AuditAction
+  entity     String
+  entityId   String?
+  userId     String?  @db.Uuid
+  user       User?    @relation(fields: [userId], references: [id])
+  ipAddress  String?
+  userAgent  String?
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([action])
+  @@index([entity])
+  @@index([userId])
+  @@index([createdAt])
+}
+
+model Setting {
+  id        String   @id @default(uuid()) @db.Uuid
+  key       String   @unique
+  value     Json
+  category  String   @default("general")
+  description String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model DashboardWidget {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  type      String
+  title     String
+  config    Json     @default("{}")
+  position  Int      @default(0)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+}

@@ -1,0 +1,16 @@
+version: "3.8"
+
+services:
+  api:
+    command: node --inspect=0.0.0.0:9229 dist/main
+    ports:
+      - "9229:9229"
+
+  web:
+    build:
+      dockerfile: docker/Dockerfile.web.dev
+    volumes:
+      - ./apps/web/src:/app/apps/web/src
+    command: pnpm --filter @safetrack/web dev --host
+    ports:
+      - "3001:5173"

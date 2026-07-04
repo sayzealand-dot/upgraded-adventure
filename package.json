@@ -1,0 +1,30 @@
+{
+  "name": "safetrack-enterprise",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently \"npm run dev:api\" \"npm run dev:web\"",
+    "dev:api": "npm run dev -w apps/api",
+    "dev:web": "npm run dev -w apps/web",
+    "build": "npm run build -w apps/api && npm run build -w apps/web",
+    "lint": "npm run lint -w apps/api && npm run lint -w apps/web",
+    "test": "npm run test -w apps/api && npm run test -w apps/web",
+    "format": "prettier --write \"apps/**/*.ts\" \"apps/**/*.tsx\"",
+"docker:up": "docker compose -f docker-compose.yml up -d",
+"docker:down": "docker compose -f docker-compose.yml down",
+    "db:migrate": "npm run db:migrate -w apps/api",
+    "db:seed": "npm run db:seed -w apps/api"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0",
+    "prettier": "^3.4.2",
+    "typescript": "^5.7.0"
+  },
+  "dependencies": {
+    "framer-motion": "^12.42.2"
+  }
+}

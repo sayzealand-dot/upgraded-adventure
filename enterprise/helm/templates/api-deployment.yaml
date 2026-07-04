@@ -1,0 +1,102 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "safetrack.fullname" . }}-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "safetrack.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  replicas: {{ .Values.services.api.autoscaling.enabled | ternary 1 .Values.replicaCount }}
+  selector:
+    matchLabels:
+      {{- include "safetrack.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: api
+  template:
+    metadata:
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "4000"
+        sidecar.istio.io/inject: "{{ .Values.enterprise.istio.enabled }}"
+      labels:
+        {{- include "safetrack.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: api
+    spec:
+      serviceAccountName: {{ include "safetrack.fullname" . }}-api
+      containers:
+        - name: api
+          image: {{ include "safetrack.image" . "api" }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - containerPort: {{ .Values.services.api.port }}
+              name: http
+          envFrom:
+            - configMapRef:
+                name: {{ include "safetrack.fullname" . }}-config
+            - secretRef:
+                name: {{ include "safetrack.fullname" . }}-secrets
+          env:
+            - name: VAULT_ADDR
+              value: {{ .Values.enterprise.vault.address }}
+            - name: UNLEASH_URL
+              value: http://unleash:4242
+            - name: TEMPORAL_ADDRESS
+              value: temporal:7233
+          resources:
+            {{- toYaml .Values.services.api.resources | nindent 12 }}
+          livenessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: {{ .Values.services.api.port }}
+            initialDelaySeconds: 30
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /api/v1/health
+              port: {{ .Values.services.api.port }}
+            initialDelaySeconds: 15
+            periodSeconds: 10
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "safetrack.fullname" . }}-api
+  namespace: {{ .Release.Namespace }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "safetrack.fullname" . }}-api
+  minReplicas: {{ .Values.services.api.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.services.api.autoscaling.maxReplicas }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.services.api.autoscaling.targetCPUUtilizationPercentage }}
+    - type: Resource
+      resource:
+        name: memory
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.services.api.autoscaling.targetMemoryUtilizationPercentage }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "safetrack.fullname" . }}-api
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "safetrack.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  selector:
+    {{- include "safetrack.selectorLabels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+  ports:
+    - port: {{ .Values.services.api.port }}
+      targetPort: {{ .Values.services.api.port }}
+      name: http
+  type: ClusterIP

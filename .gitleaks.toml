@@ -1,0 +1,26 @@
+[allowlist]
+description = "SafeTrack Enterprise gitleaks config"
+paths = [
+  "(.*)node_modules(.*)",
+  "(.*).git(.*)",
+  "(.*)test(.*)",
+  "enterprise/docs/*",
+]
+
+[[rules]]
+id = "safetrack-jwt-secret"
+description = "SafeTrack JWT Secret"
+regex = '''JWT_SECRET\s*=\s*['"]?[a-zA-Z0-9_-]+['"]?'''
+keywords = ["JWT_SECRET"]
+
+[[rules]]
+id = "safetrack-api-key"
+description = "SafeTrack API Key"
+regex = '''AI_API_KEY\s*=\s*['"]?[a-zA-Z0-9_-]+['"]?'''
+keywords = ["AI_API_KEY"]
+
+[[rules]]
+id = "safetrack-database-url"
+description = "SafeTrack Database URL"
+regex = '''DATABASE_URL\s*=\s*['"]?postgresql://[^'"]+['"]?'''
+keywords = ["DATABASE_URL"]

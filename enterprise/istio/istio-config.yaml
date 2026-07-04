@@ -1,0 +1,172 @@
+---
+apiVersion: install.istio.io/v1alpha1
+kind: IstioOperator
+metadata:
+  name: safetrack-istio-controlplane
+  namespace: istio-system
+spec:
+  profile: default
+  components:
+    ingressGateways:
+      - name: istio-ingressgateway
+        enabled: true
+        k8s:
+          service:
+            type: LoadBalancer
+            ports:
+              - port: 80
+                name: http
+                targetPort: 8080
+              - port: 443
+                name: https
+                targetPort: 8443
+    egressGateways:
+      - name: istio-egressgateway
+        enabled: true
+    pilot:
+      enabled: true
+  meshConfig:
+    accessLogFile: /dev/stdout
+    accessLogEncoding: JSON
+    enableTracing: true
+    defaultConfig:
+      tracing:
+        zipkin:
+          address: tempo:9411
+      proxyMetadata:
+        ISTIO_META_DNS_CAPTURE: "true"
+    outboundTrafficPolicy:
+      mode: ALLOW_ANY
+---
+apiVersion: networking.istio.io/v1beta1
+kind: PeerAuthentication
+metadata:
+  name: default
+  namespace: safetrack
+spec:
+  mtls:
+    mode: STRICT
+---
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: safetrack-mtls
+  namespace: safetrack
+spec:
+  host: "*.safetrack.svc.cluster.local"
+  trafficPolicy:
+    tls:
+      mode: ISTIO_MUTUAL
+---
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: safetrack-api
+  namespace: safetrack
+spec:
+  hosts:
+    - api.safetrack.local
+  gateways:
+    - safetrack-gateway
+  http:
+    - match:
+        - uri:
+            prefix: /api/v1
+      route:
+        - destination:
+            host: safetrack-api.safetrack.svc.cluster.local
+            port:
+              number: 4000
+          weight: 100
+      retries:
+        attempts: 3
+        perTryTimeout: 5s
+        retryOn: connect-failure,refused-stream,unavailable,cancelled,retriable-status-codes
+      timeout: 30s
+      cors:
+        allowOrigins:
+          - regex: ".*"
+        allowMethods:
+          - GET
+          - POST
+          - PUT
+          - PATCH
+          - DELETE
+        allowHeaders:
+          - Authorization
+          - Content-Type
+          - X-Requested-With
+        maxAge: 86400
+---
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: safetrack-web
+  namespace: safetrack
+spec:
+  hosts:
+    - safetrack.local
+  gateways:
+    - safetrack-gateway
+  http:
+    - match:
+        - uri:
+            prefix: /
+      route:
+        - destination:
+            host: safetrack-web.safetrack.svc.cluster.local
+            port:
+              number: 80
+          weight: 100
+---
+apiVersion: networking.istio.io/v1beta1
+kind: Gateway
+metadata:
+  name: safetrack-gateway
+  namespace: safetrack
+spec:
+  selector:
+    istio: ingressgateway
+  servers:
+    - port:
+        number: 80
+        name: http
+        protocol: HTTP
+      hosts:
+        - safetrack.local
+        - api.safetrack.local
+      tls:
+        httpsRedirect: true
+    - port:
+        number: 443
+        name: https
+        protocol: HTTPS
+      hosts:
+        - safetrack.local
+        - api.safetrack.local
+      tls:
+        mode: SIMPLE
+        credentialName: safetrack-tls-cert
+---
+apiVersion: networking.istio.io/v1beta1
+kind: DestinationRule
+metadata:
+  name: safetrack-api-circuit-breaker
+  namespace: safetrack
+spec:
+  host: safetrack-api.safetrack.svc.cluster.local
+  trafficPolicy:
+    connectionPool:
+      tcp:
+        maxConnections: 100
+      http:
+        http1MaxPendingRequests: 10
+        http2MaxRequests: 100
+        maxRequestsPerConnection: 10
+    loadBalancer:
+      simple: ROUND_ROBIN
+    outlierDetection:
+      consecutive5xxErrors: 5
+      interval: 30s
+      baseEjectionTime: 30s
+      maxEjectionPercent: 50

@@ -1,0 +1,17 @@
+FROM node:22-alpine AS builder
+WORKDIR /app
+RUN corepack enable && corepack prepare pnpm@9 --activate
+COPY pnpm-lock.yaml package.json ./
+COPY apps/api/package.json apps/api/
+RUN pnpm install --frozen-lockfile
+COPY . .
+RUN pnpm --filter @safetrack/api build
+RUN pnpm --filter @safetrack/api --prod deploy /dist
+
+FROM node:22-alpine
+RUN apk add --no-cache tini
+WORKDIR /app
+COPY --from=builder /dist .
+EXPOSE 4000
+ENTRYPOINT ["/sbin/tini", "--"]
+CMD ["node", "main"]

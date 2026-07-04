@@ -1,0 +1,179 @@
+# SafeTrack Enterprise - Multi-Region Global Deployment
+# Active-Active architecture with geo-redundancy
+
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: global-config
+  namespace: safetrack
+data:
+  REGION: "${REGION}"
+  REPLICATION_MODE: "active-active"
+  GLOBAL_CONFIG: |
+    regions:
+      - name: us-east-1
+        primary: true
+        priority: 1
+        database: postgres-primary
+        redis: redis-primary
+        minio: minio-primary
+      - name: eu-west-1
+        primary: false
+        priority: 2
+        database: postgres-replica
+        redis: redis-replica
+        minio: minio-replica
+      - name: ap-southeast-1
+        primary: false
+        priority: 3
+        database: postgres-replica
+        redis: redis-replica
+        minio: minio-replica
+    failover:
+      strategy: automatic
+      health_check_interval: 10s
+      failure_threshold: 3
+      cooldown_period: 300s
+    load_balancing:
+      strategy: geo-proximity
+      health_check_path: /api/v1/health
+      fallback: round-robin
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: safetrack-global-ingress
+  namespace: safetrack
+  annotations:
+    kubernetes.io/ingress.class: nginx
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+    cert-manager.io/cluster-issuer: "letsencrypt-prod"
+    external-dns.alpha.kubernetes.io/hostname: "safetrack.enterprise.local"
+spec:
+  tls:
+    - hosts:
+        - "*.safetrack.enterprise.local"
+      secretName: safetrack-global-tls
+  rules:
+    - host: safetrack.enterprise.local
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: safetrack-global-lb
+                port:
+                  number: 80
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: safetrack-global-lb
+  namespace: safetrack
+  annotations:
+    service.beta.kubernetes.io/aws-load-balancer-type: "nlb"
+    service.beta.kubernetes.io/aws-load-balancer-cross-zone-load-balancing-enabled: "true"
+    external-dns.alpha.kubernetes.io/ttl: "60"
+spec:
+  type: LoadBalancer
+  externalTrafficPolicy: Local
+  ports:
+    - port: 80
+      targetPort: 80
+      name: http
+    - port: 443
+      targetPort: 443
+      name: https
+  selector:
+    app: safetrack-global-proxy
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: safetrack-global-proxy
+  namespace: safetrack
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: safetrack-global-proxy
+  template:
+    metadata:
+      labels:
+        app: safetrack-global-proxy
+    spec:
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchExpressions:
+                    - key: app
+                      operator: In
+                      values:
+                        - safetrack-global-proxy
+                topologyKey: topology.kubernetes.io/zone
+      containers:
+        - name: proxy
+          image: nginx:alpine
+          ports:
+            - containerPort: 80
+            - containerPort: 443
+          volumeMounts:
+            - name: nginx-config
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+          resources:
+            requests:
+              memory: "256Mi"
+              cpu: "250m"
+            limits:
+              memory: "512Mi"
+              cpu: "500m"
+      volumes:
+        - name: nginx-config
+          configMap:
+            name: global-proxy-config
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: global-proxy-config
+  namespace: safetrack
+data:
+  nginx.conf: |
+    events {
+      worker_connections 1024;
+    }
+    http {
+      upstream safetrack-api {
+        zone safetrack-api 64k;
+        least_time header;
+        server safetrack-api-us-east-1:4000 resolve;
+        server safetrack-api-eu-west-1:4000 resolve;
+        server safetrack-api-ap-southeast-1:4000 resolve;
+      }
+      upstream safetrack-web {
+        zone safetrack-web 64k;
+        least_time header;
+        server safetrack-web-us-east-1:80 resolve;
+        server safetrack-web-eu-west-1:80 resolve;
+        server safetrack-web-ap-southeast-1:80 resolve;
+      }
+      server {
+        listen 80;
+        listen 443 ssl;
+        ssl_certificate /etc/nginx/ssl/tls.crt;
+        ssl_certificate_key /etc/nginx/ssl/tls.key;
+        location /api/ {
+          proxy_pass http://safetrack-api;
+          proxy_set_header X-Region $upstream_addr;
+        }
+        location / {
+          proxy_pass http://safetrack-web;
+        }
+      }
+    }
